@@ -1688,12 +1688,14 @@ export const LAB_FLOOR_TILE_BASE_HEX = 0x252a32;
 function createLabFloorTileTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
   const size = 1024;
+  const renderScale = 0.5;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = Math.round(size * renderScale);
+  canvas.height = Math.round(size * renderScale);
   const ctx = canvas.getContext('2d');
 
   if (ctx && typeof ctx.fillRect === 'function') {
+    ctx.scale(renderScale, renderScale);
     // Sàn gạch men sứ tối màu (Dark Slate Porcelain Tiles) chuyên dụng phòng thí nghiệm
     ctx.fillStyle = '#14181f';
     ctx.fillRect(0, 0, size, size);
@@ -1773,7 +1775,7 @@ function createLabFloorTileTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   return tex;
 }
 
@@ -1833,7 +1835,7 @@ function createLabBenchBrickTexture(): THREE.CanvasTexture | null {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = 16;
+  tex.anisotropy = 4;
   return tex;
 }
 

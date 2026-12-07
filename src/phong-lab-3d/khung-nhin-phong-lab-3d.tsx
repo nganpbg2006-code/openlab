@@ -16,57 +16,73 @@ function detectSoftwareGlFromRenderer(renderer: THREE.WebGLRenderer): boolean {
   if (cachedSoftwareGlProbe !== null) return cachedSoftwareGlProbe;
   try {
     const gl = renderer.getContext();
+    if (!gl || gl.isContextLost()) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
     cachedSoftwareGlProbe =
       /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
   } catch {
-    cachedSoftwareGlProbe = false;
+    return false;
   }
   return cachedSoftwareGlProbe;
 }
 
-function createWebGLRendererWithFallback(): {
+function createWebGLRendererWithFallback(preferLiteMode = false): {
   renderer: THREE.WebGLRenderer | null;
   usedLowPowerFallback: boolean;
   error: unknown;
 } {
-  try {
-    const standardRenderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'default',
-      failIfMajorPerformanceCaveat: false,
-    });
-    return {
-      renderer: standardRenderer,
-      usedLowPowerFallback: false,
-      error: null,
-    };
-  } catch (primaryErr) {
-    console.warn(
-      '[OpenLab 3D] Khởi tạo WebGL chuẩn thất bại, đang thử cấu hình dự phòng nhẹ:',
-      primaryErr,
-    );
+  if (!preferLiteMode) {
     try {
-      const fallbackRenderer = new THREE.WebGLRenderer({
-        antialias: false,
-        powerPreference: 'low-power',
-        preserveDrawingBuffer: false,
+      const standardRenderer = new THREE.WebGLRenderer({
+        antialias: true,
+        powerPreference: 'default',
         failIfMajorPerformanceCaveat: false,
       });
-      return {
-        renderer: fallbackRenderer,
-        usedLowPowerFallback: true,
-        error: null,
-      };
-    } catch (fallbackErr) {
+      const gl = standardRenderer.getContext();
+      if (gl && !gl.isContextLost()) {
+        return {
+          renderer: standardRenderer,
+          usedLowPowerFallback: false,
+          error: null,
+        };
+      }
+      standardRenderer.dispose();
+    } catch (primaryErr) {
+      console.warn(
+        '[OpenLab 3D] Khởi tạo WebGL chuẩn thất bại, đang thử cấu hình dự phòng nhẹ:',
+        primaryErr,
+      );
+    }
+  }
+  try {
+    const fallbackRenderer = new THREE.WebGLRenderer({
+      antialias: false,
+      powerPreference: 'low-power',
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: false,
+    });
+    const gl = fallbackRenderer.getContext();
+    if (!gl || gl.isContextLost()) {
+      fallbackRenderer.dispose();
       return {
         renderer: null,
         usedLowPowerFallback: true,
-        error: fallbackErr,
+        error: new Error('WebGL context lost immediately on initialization'),
       };
     }
+    return {
+      renderer: fallbackRenderer,
+      usedLowPowerFallback: true,
+      error: null,
+    };
+  } catch (fallbackErr) {
+    return {
+      renderer: null,
+      usedLowPowerFallback: true,
+      error: fallbackErr,
+    };
   }
 }
 import {
@@ -5147,10 +5163,58 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
   const [webglStatus, setWebglStatus] = useState<
     'ok' | 'context-lost' | 'unsupported'
   >('ok');
+  const [webglSessionId, setWebglSessionId] = useState(0);
+  const [isRecoveringWebgl, setIsRecoveringWebgl] = useState(false);
+  const preferLiteWebglRef = useRef(false);
+  const autoRecoveryAttemptsRef = useRef(0);
+  const autoRecoveryTimerRef = useRef<number | null>(null);
   const [sceneRuntimeError, setSceneRuntimeError] = useState<string | null>(
     null,
   );
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+
+  const handleRecoverWebglInPlace = useCallback(() => {
+    if (autoRecoveryTimerRef.current !== null) {
+      window.clearTimeout(autoRecoveryTimerRef.current);
+      autoRecoveryTimerRef.current = null;
+    }
+    preferLiteWebglRef.current = true;
+    autoRecoveryAttemptsRef.current = 0;
+    setIsRecoveringWebgl(true);
+    setSceneRuntimeError(null);
+    setWebglStatus('ok');
+    setWebglSessionId((prev) => prev + 1);
+  }, []);
+
+  const handleHardReloadPage = useCallback(() => {
+    if (autoRecoveryTimerRef.current !== null) {
+      window.clearTimeout(autoRecoveryTimerRef.current);
+      autoRecoveryTimerRef.current = null;
+    }
+    try {
+      const activeRenderer = rendererRef.current;
+      if (activeRenderer) {
+        activeRenderer.dispose();
+        rendererRef.current = null;
+      }
+    } catch {
+      // Ignore dispose error before reload
+    }
+    try {
+      window.location.reload();
+    } catch {
+      // Fallback below
+    }
+    window.setTimeout(() => {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.set('_ol_reload', String(Date.now()));
+        window.location.replace(url.toString());
+      } catch {
+        window.location.assign(window.location.href);
+      }
+    }, 350);
+  }, []);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const orbitRef = useRef<OrbitControls | null>(null);
@@ -12095,10 +12159,15 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     }
   }, []);
 
-  // 1. Initialize Three.js WebGLRenderer, Daylight Lab Scene, OrbitControls & Direct Physical Manipulation
+    // 1. Initialize Three.js WebGLRenderer, Daylight Lab Scene, OrbitControls & Direct Physical Manipulation
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+
+    if (autoRecoveryTimerRef.current !== null) {
+      window.clearTimeout(autoRecoveryTimerRef.current);
+      autoRecoveryTimerRef.current = null;
+    }
 
     // Chống double-mount StrictMode tạo chồng 2 WebGLRenderer cùng lúc
     if (webglMountedRef.current && rendererRef.current) {
@@ -12131,7 +12200,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
       renderer: createdRenderer,
       usedLowPowerFallback,
       error: webglInitError,
-    } = createWebGLRendererWithFallback();
+    } = createWebGLRendererWithFallback(preferLiteWebglRef.current);
 
     if (!createdRenderer) {
       console.error(
@@ -12139,6 +12208,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         webglInitError,
       );
       webglMountedRef.current = false;
+      setIsRecoveringWebgl(false);
       setWebglStatus('unsupported');
       return () => {
         effectDisposed = true;
@@ -12148,16 +12218,19 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
 
     const renderer = createdRenderer;
     const isSoftwareGl = detectSoftwareGlFromRenderer(renderer);
-    openLabAssetLoader.setSoftwareGlMode(isSoftwareGl || usedLowPowerFallback);
+    const effectiveLiteMode =
+      isSoftwareGl || usedLowPowerFallback || preferLiteWebglRef.current;
+    openLabAssetLoader.setSoftwareGlMode(effectiveLiteMode);
 
     setWebglStatus('ok');
+    setIsRecoveringWebgl(false);
     setSceneRuntimeError(null);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
 
     const deviceQualityTier = getDeviceQualityTier({
-      isSoftwareGl: isSoftwareGl || usedLowPowerFallback,
+      isSoftwareGl: effectiveLiteMode,
       isCoarsePointer:
         typeof window !== 'undefined' &&
         window.matchMedia('(pointer: coarse)').matches,
@@ -12174,12 +12247,12 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     );
     const maxAllowedDpr = Math.min(window.devicePixelRatio || 1, 1.5);
     renderer.setPixelRatio(
-      isSoftwareGl || usedLowPowerFallback
+      effectiveLiteMode
         ? 1
         : Math.min(maxAllowedDpr, qualityGovernor.currentPixelRatio()),
     );
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl && !usedLowPowerFallback;
+    renderer.shadowMap.enabled = !effectiveLiteMode;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.localClippingEnabled = true;
 
@@ -12188,6 +12261,37 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     }
     mount.appendChild(renderer.domElement);
     rendererRef.current = renderer;
+
+    // Gắn listener webglcontextlost/restored NGAY LẬP TỨC trước khi dựng PMREM & các bảng tường
+    // để không bỏ sót sự kiện mất ngữ cảnh xảy ra ngay trong giai đoạn khởi tạo cảnh.
+    let earlyContextLost = false;
+    let onContextLostDelegate: ((ev: Event) => void) | null = null;
+    let onContextRestoredDelegate: (() => void) | null = null;
+    const earlyHandleWebglContextLost = (ev: Event) => {
+      ev.preventDefault();
+      earlyContextLost = true;
+      if (onContextLostDelegate) {
+        onContextLostDelegate(ev);
+      } else {
+        setWebglStatus('context-lost');
+      }
+    };
+    const earlyHandleWebglContextRestored = () => {
+      earlyContextLost = false;
+      if (onContextRestoredDelegate) {
+        onContextRestoredDelegate();
+      } else if (!effectDisposed) {
+        setWebglStatus('ok');
+      }
+    };
+    renderer.domElement.addEventListener(
+      'webglcontextlost',
+      earlyHandleWebglContextLost,
+    );
+    renderer.domElement.addEventListener(
+      'webglcontextrestored',
+      earlyHandleWebglContextRestored,
+    );
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x7c7e82);
@@ -12228,9 +12332,11 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     const keyLight = new THREE.DirectionalLight(0xfffcf2, 1.95);
     keyLight.name = 'env_key_light';
     keyLight.position.set(1.2, BENCH_SURFACE_Y + 2.3, 1.4);
-    keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.width = 2048;
-    keyLight.shadow.mapSize.height = 2048;
+    keyLight.castShadow = !effectiveLiteMode;
+    const shadowMapSize =
+      deviceQualityTier === 'high' && !effectiveLiteMode ? 1024 : 512;
+    keyLight.shadow.mapSize.width = shadowMapSize;
+    keyLight.shadow.mapSize.height = shadowMapSize;
     keyLight.shadow.camera.near = 0.2;
     keyLight.shadow.camera.far = 7.5;
     const d = 4.2;
@@ -12276,21 +12382,21 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     // Treo Bảng Tuần Hoàn Nguyên Tố Hóa Học 3D (In Pictures) trên vách tường bên phải phòng thí nghiệm
     const periodicTableWall = buildPeriodicTableWall3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
     );
     benchGroup.add(periodicTableWall.group);
     periodicTableWallRef.current = periodicTableWall;
     // Treo Bảng Mã Di Truyền 3D (64 Codon mARN) kế bên Bảng Tuần Hoàn trên tường phải
     const codonWall = buildCodonWall3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
     );
     benchGroup.add(codonWall.group);
     codonWallRef.current = codonWall;
     // Treo Bảng Tương Tác Hệ Thống 5 Giới Sinh Vật 3D trên vách tường bên trái phòng thí nghiệm
     const fiveKingdomsWall = buildFiveKingdomsWall3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
       () => requestRender(),
     );
     benchGroup.add(fiveKingdomsWall.group);
@@ -12298,7 +12404,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     // Treo Bảng Dãy Hoạt Động Hóa Học 3D trên tường sau, bên trái bảng đen
     const reactivityWall = buildReactivityWall3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
       () => requestRender(),
     );
     benchGroup.add(reactivityWall.group);
@@ -12306,21 +12412,21 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     // Trưng bày 4 Mô hình Nguyên tử 3D (Dalton, Thomson, Rutherford, Bohr) trên 2 tầng Kệ Gỗ Treo Tường bên phải
     const shelfAtomicGallery = buildShelfAtomicGallery3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
     );
     benchGroup.add(shelfAtomicGallery.group);
     shelfAtomicGalleryRef.current = shelfAtomicGallery;
     // Trưng bày 2 Mô hình DNA & RNA 3D trên kệ trên (Tầng 2) của Kệ Gỗ Treo Tường bên phải bảng đen
     const shelfDnaRnaGallery = buildShelfDnaRnaGallery3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
     );
     benchGroup.add(shelfDnaRnaGallery.group);
     shelfDnaRnaGalleryRef.current = shelfDnaRnaGallery;
     // Đặt Mô hình Xương người 3D hiện đại (Modern Skeleton Anatomy) trên sàn bên trái bảng đen
     const modernSkeleton = buildModernSkeletonLeftBoard3D(
       renderer.capabilities.getMaxAnisotropy(),
-      isSoftwareGl,
+      effectiveLiteMode,
       () => requestRender(),
     );
     benchGroup.add(modernSkeleton.group);
@@ -12725,13 +12831,17 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     let frameId = 0;
     let renderBusy = false;
     let renderDirty = false;
-    let contextLost = false;
+    let contextLost = earlyContextLost;
     let prevFrameWasContinuous = false;
     let lastTime = performance.now();
 
     function afterDraw(cb: () => void) {
       if (effectDisposed || contextLost) return;
       const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || gl.isContextLost()) {
+        cb();
+        return;
+      }
       const sync = gl.fenceSync ? gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0) : null;
       if (gl.flush) gl.flush();
       if (!sync) {
@@ -12739,8 +12849,12 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         return;
       }
       const poll = () => {
-        if (effectDisposed || contextLost) {
-          gl.deleteSync(sync);
+        if (effectDisposed || contextLost || gl.isContextLost()) {
+          try {
+            gl.deleteSync(sync);
+          } catch {
+            // Ignore lost context sync cleanup
+          }
           return;
         }
         const state = gl.getSyncParameter(sync, gl.SYNC_STATUS);
@@ -12756,6 +12870,8 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
 
     function requestRender() {
       if (effectDisposed || contextLost) return;
+      const glCheck = renderer.getContext();
+      if (!glCheck || glCheck.isContextLost()) return;
       if (renderBusy) {
         renderDirty = true;
         return;
@@ -12767,6 +12883,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
           return;
         }
         renderDirty = false;
+        try {
         const rawDtSec = Math.max(0.001, (now - lastTime) / 1000);
         const dt = Math.min(0.05, rawDtSec);
         lastTime = now;
@@ -16571,7 +16688,10 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         if (selectionBoxHelperRef.current && selectionBoxHelperRef.current.visible) {
           selectionBoxHelperRef.current.update();
         }
-        renderer.render(scene, camera);
+        const activeGl = renderer.getContext();
+        if (activeGl && !activeGl.isContextLost()) {
+          renderer.render(scene, camera);
+        }
         updateMomentProjectedDOMRef.current();
         if (!anyPointerDragActive) {
           updateProjectedOverlays();
@@ -16586,7 +16706,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
 
         const done = () => {
           renderBusy = false;
-          if (!effectDisposed && renderDirty) requestRender();
+          if (!effectDisposed && !contextLost && renderDirty) requestRender();
         };
         // Miễn afterDraw (fence GPU + 80 ms) cho MỌI lần kéo con trỏ, không
         // chỉ đường kéo chung `ds` — đợt sửa 3.1, việc 1 (xem ghi chú ở
@@ -16595,6 +16715,11 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         // như nhảy từng nấc theo lưới.
         if (isSoftwareGl && !anyPointerDragActive) afterDraw(done);
         else done();
+        } catch (frameErr) {
+          console.error('[OpenLab 3D] Lỗi trong khung hình 3D:', frameErr);
+          renderBusy = false;
+          renderDirty = false;
+        }
       });
     }
     requestRenderRef.current = requestRender;
@@ -31331,10 +31456,36 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       setWebglStatus('context-lost');
+
+      // Nếu trình duyệt không tự phát webglcontextrestored sau 1.6s,
+      // tự động tái tạo WebGLRenderer ở chế độ nhẹ (tối đa 2 lần) để không bị treo vĩnh viễn.
+      if (autoRecoveryTimerRef.current !== null) {
+        window.clearTimeout(autoRecoveryTimerRef.current);
+      }
+      if (!effectDisposed && autoRecoveryAttemptsRef.current < 2) {
+        setIsRecoveringWebgl(true);
+        autoRecoveryTimerRef.current = window.setTimeout(() => {
+          autoRecoveryTimerRef.current = null;
+          if (!effectDisposed && contextLost) {
+            autoRecoveryAttemptsRef.current += 1;
+            preferLiteWebglRef.current = true;
+            setWebglSessionId((prev) => prev + 1);
+          }
+        }, 1600);
+      } else {
+        setIsRecoveringWebgl(false);
+      }
     };
     const handleWebglContextRestored = () => {
       if (effectDisposed) return;
+      if (autoRecoveryTimerRef.current !== null) {
+        window.clearTimeout(autoRecoveryTimerRef.current);
+        autoRecoveryTimerRef.current = null;
+      }
+      autoRecoveryAttemptsRef.current = 0;
       contextLost = false;
+      renderBusy = false;
+      renderDirty = false;
       try {
         const restorePmrem = new THREE.PMREMGenerator(renderer);
         try {
@@ -31349,17 +31500,37 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         } finally {
           restorePmrem.dispose();
         }
+        const texKeys = [
+          'map',
+          'normalMap',
+          'roughnessMap',
+          'metalnessMap',
+          'emissiveMap',
+          'alphaMap',
+          'bumpMap',
+          'aoMap',
+          'lightMap',
+        ] as const;
         scene.traverse((obj) => {
           if (
             obj instanceof THREE.Mesh ||
             obj instanceof THREE.Line ||
-            obj instanceof THREE.Points
+            obj instanceof THREE.Points ||
+            obj instanceof THREE.Sprite
           ) {
             const mats = Array.isArray(obj.material)
               ? obj.material
               : [obj.material];
             for (const m of mats) {
-              if (m) m.needsUpdate = true;
+              if (!m) continue;
+              m.needsUpdate = true;
+              const rec = m as unknown as Record<string, unknown>;
+              for (const key of texKeys) {
+                const tex = rec[key];
+                if (tex instanceof THREE.Texture) {
+                  tex.needsUpdate = true;
+                }
+              }
             }
           }
         });
@@ -31373,13 +31544,18 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
           restoreErr,
         );
       }
+      setIsRecoveringWebgl(false);
       setWebglStatus('ok');
       requestRender();
     };
 
+    onContextLostDelegate = handleWebglContextLost;
+    onContextRestoredDelegate = handleWebglContextRestored;
+    if (earlyContextLost || renderer.getContext().isContextLost()) {
+      handleWebglContextLost(new Event('webglcontextlost'));
+    }
+
     renderer.domElement.style.touchAction = 'none';
-    renderer.domElement.addEventListener('webglcontextlost', handleWebglContextLost);
-    renderer.domElement.addEventListener('webglcontextrestored', handleWebglContextRestored);
     renderer.domElement.addEventListener('pointerdown', handlePointerDown);
     renderer.domElement.addEventListener('pointerleave', handleCanvasPointerLeave);
     renderer.domElement.addEventListener('contextmenu', handleContextMenu);
@@ -31437,8 +31613,6 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     sceneSetupCleanup = () => {
       resizeObserver.disconnect();
       document.removeEventListener('fullscreenchange', handleFullscreenChange);
-      renderer.domElement.removeEventListener('webglcontextlost', handleWebglContextLost);
-      renderer.domElement.removeEventListener('webglcontextrestored', handleWebglContextRestored);
       renderer.domElement.removeEventListener('pointerdown', handlePointerDown);
       renderer.domElement.removeEventListener('pointerleave', handleCanvasPointerLeave);
       renderer.domElement.removeEventListener('contextmenu', handleContextMenu);
@@ -31472,6 +31646,20 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     return () => {
       effectDisposed = true;
       webglMountedRef.current = false;
+      if (autoRecoveryTimerRef.current !== null) {
+        window.clearTimeout(autoRecoveryTimerRef.current);
+        autoRecoveryTimerRef.current = null;
+      }
+      onContextLostDelegate = null;
+      onContextRestoredDelegate = null;
+      renderer.domElement.removeEventListener(
+        'webglcontextlost',
+        earlyHandleWebglContextLost,
+      );
+      renderer.domElement.removeEventListener(
+        'webglcontextrestored',
+        earlyHandleWebglContextRestored,
+      );
       try {
         sceneSetupCleanup?.();
       } catch (err) {
@@ -31524,7 +31712,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
       orbitRef.current = null;
       transformRef.current = null;
     };
-  }, []);
+  }, [webglSessionId]);
 
   // 2. Sync Layer Visibility from parent toolbar buttons into the single unified coordinate helper
   useEffect(() => {
@@ -31962,6 +32150,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     selectedInstanceId,
     selectedCatalogAsset?.assetId,
     selectedCatalogAsset?.assetVersion,
+    webglSessionId,
   ]);
 
   // 4. Sync Selection Box, Ground Target Ring & Rotate Gizmo (Đã loại bỏ đường nối tự động 2 dây thừa)
@@ -32067,6 +32256,7 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
     isStudentMode,
     isNeuralGuideEnabled,
     updateProjectedOverlays,
+    webglSessionId,
   ]);
 
   // Smooth Camera Actions for the Vertical Right Toolbar (Section 4.D)
@@ -34019,29 +34209,40 @@ export const LabViewport3D: React.FC<LabViewport3DProps> = ({
         />
 
         {(webglStatus !== 'ok' || sceneRuntimeError) && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center p-4 bg-[#081222]/95">
-            <div className="max-w-md w-full rounded-2xl border border-amber-400/60 bg-[#0F1E36] p-5 text-center space-y-3 shadow-2xl">
+          <div className="absolute inset-0 z-[90] pointer-events-auto flex items-center justify-center p-4 bg-[#081222]/92">
+            <div className="max-w-md w-full rounded-2xl border border-amber-400/60 bg-[#0F1E36] p-5 text-center space-y-3.5 shadow-2xl pointer-events-auto">
               <p className="text-base font-black text-amber-300">
                 {sceneRuntimeError
                   ? 'Lỗi khởi tạo thành phần trong cảnh 3D'
                   : webglStatus === 'context-lost'
-                    ? 'Đang khôi phục kết nối đồ họa 3D...'
+                    ? isRecoveringWebgl
+                      ? 'Đang tự động khôi phục đồ họa 3D...'
+                      : 'Kết nối đồ họa 3D vừa bị tạm ngắt'
                     : 'Thiết bị tạm thời không khởi tạo được WebGL 3D'}
               </p>
               <p className="text-xs text-slate-300 leading-relaxed">
                 {sceneRuntimeError
                   ? `Chi tiết kỹ thuật: ${sceneRuntimeError}`
                   : webglStatus === 'context-lost'
-                    ? 'Trình duyệt vừa tạm ngắt GPU để tiết kiệm bộ nhớ. Hệ thống sẽ tự động phục hồi cảnh thí nghiệm ngay khi sẵn sàng.'
-                    : 'Hãy đóng bớt tab nặng hoặc tải lại trang để cấp phát lại bộ nhớ đồ họa cho Phòng thí nghiệm 3D.'}
+                    ? 'Trình duyệt vừa tạm ngắt GPU để tiết kiệm bộ nhớ. Bấm nút bên dưới để khôi phục ngay ở chế độ tiết kiệm bộ nhớ GPU mà không mất thí nghiệm đang làm.'
+                    : 'Hãy bấm khôi phục ở chế độ nhẹ hoặc đóng bớt tab nặng để cấp phát lại bộ nhớ đồ họa cho Phòng thí nghiệm 3D.'}
               </p>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="px-4 py-2 rounded-lg bg-[#1E6BFF] hover:bg-[#1557D6] text-white text-xs font-extrabold cursor-pointer transition-colors"
-              >
-                Tải lại trang
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={handleRecoverWebglInPlace}
+                  className="px-4 py-2 rounded-lg bg-[#1E6BFF] hover:bg-[#1557D6] text-white text-xs font-extrabold cursor-pointer transition-colors"
+                >
+                  Khôi phục cảnh 3D ngay
+                </button>
+                <button
+                  type="button"
+                  onClick={handleHardReloadPage}
+                  className="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-bold cursor-pointer transition-colors"
+                >
+                  Tải lại trang
+                </button>
+              </div>
             </div>
           </div>
         )}

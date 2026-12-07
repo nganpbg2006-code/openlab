@@ -41,9 +41,21 @@ export class AppErrorBoundary extends React.Component<
   };
 
   private handleReloadPage = (): void => {
-    if (typeof window !== 'undefined') {
+    if (typeof window === 'undefined') return;
+    try {
       window.location.reload();
+    } catch {
+      // Fallback handled below
     }
+    window.setTimeout(() => {
+      try {
+        const nextUrl = new URL(window.location.href);
+        nextUrl.searchParams.set('_reload', String(Date.now()));
+        window.location.replace(nextUrl.toString());
+      } catch {
+        window.location.href = window.location.href;
+      }
+    }, 350);
   };
 
   override render(): React.ReactNode {

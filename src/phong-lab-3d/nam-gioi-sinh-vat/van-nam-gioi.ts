@@ -8,7 +8,7 @@ import {
   type OrganismNode,
 } from './du-lieu-nam-gioi';
 
-const DEFAULT_SUPERSAMPLE_SCALE = 1.5; // 3840 x 2400 ultra-crisp 4K GPU texture
+const DEFAULT_SUPERSAMPLE_SCALE = 1.0; // 2560 x 1600 crisp GPU texture without 4K VRAM spike
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -449,7 +449,7 @@ export function createFiveKingdomsBoardTexture(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
 ): { texture: THREE.CanvasTexture; canvas: HTMLCanvasElement; scale: number } {
-  const scale = isSoftwareGl ? 1.0 : DEFAULT_SUPERSAMPLE_SCALE;
+  const scale = isSoftwareGl ? 0.65 : DEFAULT_SUPERSAMPLE_SCALE;
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(BOARD_CANVAS_WIDTH * scale);
   canvas.height = Math.round(BOARD_CANVAS_HEIGHT * scale);
@@ -460,7 +460,7 @@ export function createFiveKingdomsBoardTexture(
   texture.generateMipmaps = true;
   texture.minFilter = THREE.LinearMipmapLinearFilter;
   texture.magFilter = THREE.LinearFilter;
-  texture.anisotropy = isSoftwareGl ? 1 : Math.min(16, maxAnisotropy || 16);
+  texture.anisotropy = isSoftwareGl ? 1 : Math.min(8, maxAnisotropy || 4);
   texture.needsUpdate = true;
   return { texture, canvas, scale };
 }

@@ -49,10 +49,12 @@ export function createKeycapFaceTexture(
 ): THREE.CanvasTexture {
   const width = 1024;
   const height = Math.max(96, Math.round(width * (worldH / worldW)));
+  const renderScale = 0.5; // 512x108 physical texture (4x less VRAM across 64 keycaps)
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * renderScale);
+  canvas.height = Math.round(height * renderScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(renderScale, renderScale);
 
   ctx.fillStyle = entry.keyColor;
   ctx.fillRect(0, 0, width, height);
@@ -139,10 +141,12 @@ export function createNucleotideBlockTexture(
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
   const size = variant === 'large' ? 512 : 384;
+  const renderScale = 0.5;
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = Math.round(size * renderScale);
+  canvas.height = Math.round(size * renderScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(renderScale, renderScale);
   const palette = NUCLEOTIDE_COLORS[base];
 
   ctx.fillStyle = palette.hex;
@@ -184,10 +188,12 @@ export function createHeaderPlaqueTexture(
 ): THREE.CanvasTexture {
   const width = 2048;
   const height = Math.max(96, Math.round(width * (worldH / worldW)));
+  const renderScale = 0.625;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * renderScale);
+  canvas.height = Math.round(height * renderScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(renderScale, renderScale);
 
   const bg = ctx.createLinearGradient(0, 0, width, height);
   bg.addColorStop(0, '#0B1220');
@@ -234,10 +240,12 @@ export function createFooterLegendTexture(
 ): THREE.CanvasTexture {
   const width = 2048;
   const height = Math.max(80, Math.round(width * (worldH / worldW)));
+  const renderScale = 0.625;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * renderScale);
+  canvas.height = Math.round(height * renderScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(renderScale, renderScale);
 
   const bg = ctx.createLinearGradient(0, 0, width, 0);
   bg.addColorStop(0, '#0F172A');
@@ -300,9 +308,9 @@ export function createAxisLabelTexture(
   worldH: number,
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
-  const pxPerUnit = 200;
-  const width = Math.min(2048, Math.max(128, Math.round(worldW * pxPerUnit)));
-  const height = Math.min(2048, Math.max(128, Math.round(worldH * pxPerUnit)));
+  const pxPerUnit = 128;
+  const width = Math.min(1024, Math.max(96, Math.round(worldW * pxPerUnit)));
+  const height = Math.min(1024, Math.max(96, Math.round(worldH * pxPerUnit)));
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -349,7 +357,7 @@ export function createAxisLabelTexture(
 export function createBrushedMetalTexture(
   maxAnisotropy: number,
 ): THREE.CanvasTexture {
-  const size = 512;
+  const size = 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -374,10 +382,12 @@ export function createBrushedMetalTexture(
 export function createWallDropShadowTexture(): THREE.CanvasTexture {
   const width = 512;
   const height = 512;
+  const renderScale = 0.5;
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = Math.round(width * renderScale);
+  canvas.height = Math.round(height * renderScale);
   const ctx = canvas.getContext('2d')!;
+  ctx.scale(renderScale, renderScale);
   ctx.clearRect(0, 0, width, height);
 
   const layers = [

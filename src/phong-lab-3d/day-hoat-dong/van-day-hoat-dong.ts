@@ -118,17 +118,19 @@ function wrapLines(
 export function drawReactivityBoardCanvas(
   canvas: HTMLCanvasElement,
   state: BoardRenderState,
+  scale = 1,
 ): void {
-  if (
-    canvas.width !== BOARD_CANVAS_WIDTH ||
-    canvas.height !== BOARD_CANVAS_HEIGHT
-  ) {
-    canvas.width = BOARD_CANVAS_WIDTH;
-    canvas.height = BOARD_CANVAS_HEIGHT;
+  const targetW = Math.round(BOARD_CANVAS_WIDTH * scale);
+  const targetH = Math.round(BOARD_CANVAS_HEIGHT * scale);
+  if (canvas.width !== targetW || canvas.height !== targetH) {
+    canvas.width = targetW;
+    canvas.height = targetH;
   }
 
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
   const W = BOARD_CANVAS_WIDTH;
   const H = BOARD_CANVAS_HEIGHT;

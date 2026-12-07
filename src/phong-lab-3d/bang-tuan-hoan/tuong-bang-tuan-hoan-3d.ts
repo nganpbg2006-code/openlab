@@ -69,7 +69,7 @@ function createTileTexture(
   maxAniso: number,
   isSoftwareGl: boolean,
 ): THREE.CanvasTexture {
-  const scaleFactor = isSoftwareGl ? 0.75 : 1.0;
+  const scaleFactor = isSoftwareGl ? 0.5 : 0.65;
   const w = Math.round(320 * scaleFactor);
   const h = Math.round(400 * scaleFactor);
   const canvas = document.createElement('canvas');
@@ -228,7 +228,7 @@ function createBoardBackingTexture(
   maxAniso: number,
   isSoftwareGl: boolean,
 ): THREE.CanvasTexture {
-  const cw = isSoftwareGl ? 2048 : 3072;
+  const cw = isSoftwareGl ? 1536 : 2048;
   const ch = Math.round(cw * (boardH / boardW));
   const canvas = document.createElement('canvas');
   canvas.width = cw;
@@ -417,7 +417,7 @@ export function buildPeriodicTableWall3D(
   rootGroup.rotation.y = -Math.PI / 2;
   rootGroup.scale.setScalar(PERIODIC_WALL_SCALE);
 
-  const effectiveAniso = isSoftwareGl ? 1 : Math.min(16, Math.max(1, maxAniso));
+  const effectiveAniso = isSoftwareGl ? 1 : Math.min(8, Math.max(1, maxAniso));
 
   // Local board coordinates (matching 320x400 tile aspect ratio)
   const tileW = 0.86;

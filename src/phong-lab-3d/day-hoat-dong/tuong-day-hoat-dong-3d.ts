@@ -49,11 +49,12 @@ export function buildReactivityWall3D(
     activeGroupId: null,
   };
 
+  const boardCanvasScale = isSoftwareGl ? 0.5 : 0.75;
   const boardCanvas = document.createElement('canvas');
-  drawReactivityBoardCanvas(boardCanvas, state);
+  drawReactivityBoardCanvas(boardCanvas, state, boardCanvasScale);
   const boardTexture = track(new THREE.CanvasTexture(boardCanvas));
   boardTexture.colorSpace = THREE.SRGBColorSpace;
-  boardTexture.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
+  boardTexture.anisotropy = isSoftwareGl ? 1 : Math.min(8, Math.max(1, maxAnisotropy));
   boardTexture.minFilter = THREE.LinearMipmapLinearFilter;
   boardTexture.magFilter = THREE.LinearFilter;
 
@@ -229,7 +230,7 @@ export function buildReactivityWall3D(
       document.fonts.load('700 24px "JetBrains Mono"').catch(() => []),
     ]).then(() => {
       if (disposed) return;
-      drawReactivityBoardCanvas(boardCanvas, state);
+      drawReactivityBoardCanvas(boardCanvas, state, boardCanvasScale);
       boardTexture.needsUpdate = true;
       onTextureUpdated?.();
     });
@@ -259,7 +260,7 @@ export function buildReactivityWall3D(
         return false;
       }
       state = next;
-      drawReactivityBoardCanvas(boardCanvas, state);
+      drawReactivityBoardCanvas(boardCanvas, state, boardCanvasScale);
       boardTexture.needsUpdate = true;
       onTextureUpdated?.();
       return true;
